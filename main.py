@@ -32,13 +32,23 @@ UA = {"User-Agent": "Mozilla/5.0 (nba-predictor personal use)"}
 
 
 # ---------------------------------------------------------------- red
+LAST_ERROR = {"msg": ""}
+
+
 def get_json(url, retries=3):
     for i in range(retries):
         try:
             req = urllib.request.Request(url, headers=UA)
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            LAST_ERROR["msg"] = f"HTTP {e.code} en {url}"
+            print(f"[aviso] {LAST_ERROR['msg']}", file=sys.stderr)
+            if e.code in (400, 403, 404):
+                return None
+            time.sleep(2 * (i + 1))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            LAST_ERROR["msg"] = f"{type(e).__name__}: {e}"
             print(f"[aviso] fallo {url}: {e}", file=sys.stderr)
             time.sleep(2 * (i + 1))
     return None
@@ -69,17 +79,21 @@ def parse_events(data):
 
 
 def fetch_games(start, end):
-    """Descarga partidos entre dos fechas en bloques de 7 dias."""
+    """Descarga los partidos dia a dia (ESPN no admite bien rangos)."""
     out, seen = [], set()
     d = start
+    failures = 0
     while d <= end:
-        e = min(d + timedelta(days=6), end)
-        url = f"{ESPN}/scoreboard?dates={d:%Y%m%d}-{e:%Y%m%d}&limit=1000"
-        for g in parse_events(get_json(url)):
+        data = get_json(f"{ESPN}/scoreboard?dates={d:%Y%m%d}")
+        if data is None:
+            failures += 1
+            if failures >= 5 and not out:   # bloqueo claro: no seguir insistiendo
+                break
+        for g in parse_events(data):
             if g["id"] not in seen:
                 seen.add(g["id"])
                 out.append(g)
-        d = e + timedelta(days=1)
+        d += timedelta(days=1)
     return sorted(out, key=lambda g: g["dt"])
 
 
@@ -259,7 +273,8 @@ def main():
     if not games:
         print("Sin datos de ESPN; no se envia nada.")
         if send_test and topic:
-            ntfy(topic, "⚠️ No pude leer datos de ESPN en esta ejecución.")
+            ntfy(topic, "⚠️ No pude leer datos de ESPN en esta ejecución.\n"
+                       f"Detalle: {LAST_ERROR['msg'] or 'respuesta vacía (sin partidos)'}")
         return
 
     model, hist = walk_forward(games)
