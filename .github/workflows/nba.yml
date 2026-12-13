@@ -1,0 +1,32 @@
+name: NBA Predictor
+on:
+  schedule:
+    - cron: "0 9 * * *"
+    - cron: "0 17 * * *"
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Enviar aviso de prueba (true/false)"
+        default: "true"
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ejecutar
+        run: python main.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SEND_TEST: ${{ github.event.inputs.test }}
+      - name: Guardar historial
+        run: |
+          git config user.name "nba-bot"
+          git config user.email "nba-bot@users.noreply.github.com"
+          git add data/nba.db || true
+          git diff --cached --quiet || (git commit -m "actualiza datos" && git push)
